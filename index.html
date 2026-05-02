@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>网页版白板工具</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f0f0f0;
+            overflow: hidden;
+        }
+        
+        .toolbar {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 20px;
+            background-color: #333;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+            flex-wrap: wrap;
+        }
+        
+        .toolbar-group {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            padding: 0 10px;
+            border-right: 1px solid #444;
+        }
+        
+        .toolbar-group:last-child {
+            border-right: none;
+        }
+        
+        .toolbar button {
+            padding: 8px 15px;
+            font-size: 14px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            background-color: #555;
+            color: white;
+            transition: background-color 0.3s;
+        }
+        
+        .toolbar button:hover {
+            background-color: #666;
+        }
+        
+        .toolbar button.active {
+            background-color: #007bff;
+            box-shadow: inset 0 2px 4px rgba(0,0,0,0.2);
+        }
+        
+        .toolbar button:disabled {
+            background-color: #777;
+            cursor: not-allowed;
+        }
+        
+        .color-picker {
+            width: 40px;
+            height: 40px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            padding: 0;
+        }
+        
+        .color-picker-container {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            color: white;
+            font-size: 14px;
+        }
+        
+        .size-selector {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            color: white;
+            font-size: 14px;
+        }
+        
+        .size-selector select {
+            padding: 5px;
+            border-radius: 4px;
+            border: 1px solid #ccc;
+        }
+        
+        .canvas-container {
+            position: relative;
+            flex: 1;
+            overflow: auto;
+            background-color: #e0e0e0;
+        }
+        
+        #whiteboard {
+            display: block;
+            background-color: white;
+            cursor: crosshair;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+        }
+        
+        #selection {
+            position: absolute;
+            border: 2px dashed #007bff;
+            background-color: rgba(0, 123, 255, 0.1);
+            pointer-events: none;
+            display: none;
+        }
+        
+        .status-bar {
+            padding: 5px 20px;
+            background-color: #333;
+            color: white;
+            font-size: 12px;
+        }
+        
+        #fileInput {
+            display: none;
+        }
+        
+        .container {
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="toolbar">
+            <div class="toolbar-group">
+                <div class="color-picker-container">
+                    <label for="colorPicker">颜色:</label>
+                    <input type="color" id="colorPicker" class="color-picker" value="#000000">
+                </div>
+                <div class="size-selector">
+                    <label for="sizeSelector">大小:</label>
+                    <select id="sizeSelector">
+                        <option value="2">细</option>
+                        <option value="5" selected>中</option>
+                        <option value="10">粗</option>
+                        <option value="20">特粗</option>
+                    </select>
+                </div>
+            </div>
+            
+            <div class="toolbar-group">
+                <button id="penBtn" class="active">画笔</button>
+                <button id="eraserBtn">橡皮擦</button>
+                <button id="selectBtn">圈选</button>
+            </div>
+            
+            <div class="toolbar-group">
+                <button id="undoBtn" disabled>撤销</button>
+                <button id="redoBtn" disabled>重做</button>
+            </div>
+            
+            <div class="toolbar-group">
+                <button id="openBtn">打开</button>
+                <button id="saveBtn">保存</button>
+            </div>
+        </div>
+        
+        <div class="canvas-container">
+            <canvas id="whiteboard"></canvas>
+            <div id="selection"></div>
+        </div>
+        
+        <div class="status-bar">
+            <span id="statusText">就绪 - 画笔模式</span>
+        </div>
+    </div>
+    
+    <input type="file" id="fileInput" accept="image/*">
+
+    <script>
+        const canvas = document.getElementById('whiteboard');
+        const ctx = canvas.getContext('2d');
+        const selection = document.getElementById('selection');
+        const statusText = document.getElementById('statusText');
+        
+        const colorPicker = document.getElementById('colorPicker');
+        const sizeSelector = document.getElementById('sizeSelector');
+        const penBtn = document.getElementById('penBtn');
+        const eraserBtn = document.getElementById('eraserBtn');
+        const selectBtn = document.getElementById('selectBtn');
+        const undoBtn = document.getElementById('undoBtn');
+        const redoBtn = document.getElementById('redoBtn');
+        const openBtn = document.getElementById('openBtn');
+        const saveBtn = document.getElementById('saveBtn');
+        const fileInput = document.getElementById('fileInput');
+        
+        let isDrawing = false;
+        let currentTool = 'pen';
+        let currentColor = '#000000';
+        let currentSize = 5;
+        let lastX = 0;
+        let lastY = 0;
+        
+        const undoStack = [];
+        const redoStack = [];
+        const maxHistory = 50;
+        
+        let isSelecting = false;
+        let selectionStartX = 0;
+        let selectionStartY = 0;
+        let selectedImageData = null;
+        let selectionX = 0;
+        let selectionY = 0;
+        let selectionWidth = 0;
+        let selectionHeight = 0;
+        let isMovingSelection = false;
+        let moveStartX = 0;
+        let moveStartY = 0;
+        let originalImageData = null;
+        
+        function initCanvas() {
+            const container = document.querySelector('.canvas-container');
+            canvas.width = Math.max(window.innerWidth, 1200);
+            canvas.height = Math.max(window.innerHeight - 100, 600);
+            ctx.fillStyle = 'white';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            saveState();
+        }
+        
+        function saveState() {
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            undoStack.push(imageData);
+            if (undoStack.length > maxHistory) {
+                undoStack.shift();
+            }
+            redoStack.length = 0;
+            updateUndoRedoButtons();
+        }
+        
+        function undo() {
+            if (undoStack.length <= 1) return;
+            const currentState = undoStack.pop();
+            redoStack.push(currentState);
+            const previousState = undoStack[undoStack.length - 1];
+            ctx.putImageData(previousState, 0, 0);
+            updateUndoRedoButtons();
+            hideSelection();
+        }
+        
+        function redo() {
+            if (redoStack.length === 0) return;
+            const nextState = redoStack.pop();
+            undoStack.push(nextState);
+            ctx.putImageData(nextState, 0, 0);
+            updateUndoRedoButtons();
+            hideSelection();
+        }
+        
+        function updateUndoRedoButtons() {
+            undoBtn.disabled = undoStack.length <= 1;
+            redoBtn.disabled = redoStack.length === 0;
+        }
+        
+        function setTool(tool) {
+            currentTool = tool;
+            penBtn.classList.remove('active');
+            eraserBtn.classList.remove('active');
+            selectBtn.classList.remove('active');
+            
+            switch (tool) {
+                case 'pen':
+                    penBtn.classList.add('active');
+                    canvas.style.cursor = 'crosshair';
+                    statusText.textContent = '就绪 - 画笔模式';
+                    break;
+                case 'eraser':
+                    eraserBtn.classList.add('active');
+                    canvas.style.cursor = 'crosshair';
+                    statusText.textContent = '就绪 - 橡皮擦模式';
+                    break;
+                case 'select':
+                    selectBtn.classList.add('active');
+                    canvas.style.cursor = 'crosshair';
+                    statusText.textContent = '就绪 - 圈选模式';
+                    break;
+            }
+        }
+        
+        function hideSelection() {
+            selection.style.display = 'none';
+            selectionWidth = 0;
+            selectionHeight = 0;
+            selectedImageData = null;
+            isMovingSelection = false;
+        }
+        
+        function startDrawing(e) {
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            
+            if (currentTool === 'select') {
+                if (selectedImageData && isPointInSelection(x, y)) {
+                    isMovingSelection = true;
+                    moveStartX = x;
+                    moveStartY = y;
+                    originalImageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                    canvas.style.cursor = 'move';
+                } else {
+                    hideSelection();
+                    isSelecting = true;
+                    selectionStartX = x;
+                    selectionStartY = y;
+                    selectionX = x;
+                    selectionY = y;
+                    selection.style.display = 'block';
+                    updateSelectionRect(x, y);
+                }
+            } else {
+                if (selectedImageData) {
+                    saveState();
+                    hideSelection();
+                }
+                isDrawing = true;
+                lastX = x;
+                lastY = y;
+            }
+        }
+        
+        function draw(e) {
+            if (!isDrawing && !isSelecting && !isMovingSelection) return;
+            
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            
+            if (isDrawing) {
+                ctx.beginPath();
+                ctx.moveTo(lastX, lastY);
+                ctx.lineTo(x, y);
+                
+                if (currentTool === 'pen') {
+                    ctx.strokeStyle = currentColor;
+                    ctx.lineWidth = currentSize;
+                    ctx.globalCompositeOperation = 'source-over';
+                } else if (currentTool === 'eraser') {
+                    ctx.strokeStyle = 'white';
+                    ctx.lineWidth = currentSize * 2;
+                    ctx.globalCompositeOperation = 'source-over';
+                }
+                
+                ctx.stroke();
+                lastX = x;
+                lastY = y;
+            } else if (isSelecting) {
+                updateSelectionRect(x, y);
+            } else if (isMovingSelection) {
+                const dx = x - moveStartX;
+                const dy = y - moveStartY;
+                
+                ctx.putImageData(originalImageData, 0, 0);
+                
+                const tempCanvas = document.createElement('canvas');
+                tempCanvas.width = selectedImageData.width;
+                tempCanvas.height = selectedImageData.height;
+                const tempCtx = tempCanvas.getContext('2d');
+                tempCtx.putImageData(selectedImageData, 0, 0);
+                
+                ctx.drawImage(tempCanvas, selectionX + dx, selectionY + dy);
+                
+                selection.style.left = (rect.left + selectionX + dx) + 'px';
+                selection.style.top = (rect.top + selectionY + dy) + 'px';
+            }
+        }
+        
+        function stopDrawing(e) {
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            
+            if (isDrawing) {
+                isDrawing = false;
+                ctx.globalCompositeOperation = 'source-over';
+                saveState();
+            } else if (isSelecting) {
+                isSelecting = false;
+                if (selectionWidth > 5 && selectionHeight > 5) {
+                    selectedImageData = ctx.getImageData(
+                        Math.floor(selectionX),
+                        Math.floor(selectionY),
+                        Math.floor(selectionWidth),
+                        Math.floor(selectionHeight)
+                    );
+                    statusText.textContent = `已选中 ${Math.floor(selectionWidth)}x${Math.floor(selectionHeight)} 区域，可拖动移动`;
+                } else {
+                    hideSelection();
+                }
+            } else if (isMovingSelection) {
+                isMovingSelection = false;
+                canvas.style.cursor = 'crosshair';
+                const dx = x - moveStartX;
+                const dy = y - moveStartY;
+                selectionX += dx;
+                selectionY += dy;
+                saveState();
+                statusText.textContent = `已移动选区，可继续拖动或选择其他工具`;
+            }
+        }
+        
+        function updateSelectionRect(x, y) {
+            const rect = canvas.getBoundingClientRect();
+            let left = Math.min(selectionStartX, x);
+            let top = Math.min(selectionStartY, y);
+            let width = Math.abs(x - selectionStartX);
+            let height = Math.abs(y - selectionStartY);
+            
+            selectionX = left;
+            selectionY = top;
+            selectionWidth = width;
+            selectionHeight = height;
+            
+            selection.style.left = (rect.left + left) + 'px';
+            selection.style.top = (rect.top + top) + 'px';
+            selection.style.width = width + 'px';
+            selection.style.height = height + 'px';
+        }
+        
+        function isPointInSelection(x, y) {
+            return x >= selectionX && x <= selectionX + selectionWidth &&
+                   y >= selectionY && y <= selectionY + selectionHeight;
+        }
+        
+        function openImage() {
+            fileInput.click();
+        }
+        
+        function handleFileSelect(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                const img = new Image();
+                img.onload = function() {
+                    saveState();
+                    const scale = Math.min(
+                        (canvas.width - 100) / img.width,
+                        (canvas.height - 100) / img.height,
+                        1
+                    );
+                    const drawWidth = img.width * scale;
+                    const drawHeight = img.height * scale;
+                    const centerX = (canvas.width - drawWidth) / 2;
+                    const centerY = (canvas.height - drawHeight) / 2;
+                    ctx.drawImage(img, centerX, centerY, drawWidth, drawHeight);
+                    saveState();
+                    statusText.textContent = '图片已加载到画布';
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+            fileInput.value = '';
+        }
+        
+        function saveImage() {
+            const link = document.createElement('a');
+            link.download = 'whiteboard.png';
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+            statusText.textContent = '画布已保存为PNG图片';
+        }
+        
+        function handleResize() {
+            const currentContent = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const container = document.querySelector('.canvas-container');
+            const newWidth = Math.max(window.innerWidth, 1200);
+            const newHeight = Math.max(window.innerHeight - 100, 600);
+            
+            if (newWidth > canvas.width || newHeight > canvas.height) {
+                canvas.width = newWidth;
+                canvas.height = newHeight;
+                ctx.fillStyle = 'white';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.putImageData(currentContent, 0, 0);
+            }
+        }
+        
+        penBtn.addEventListener('click', () => setTool('pen'));
+        eraserBtn.addEventListener('click', () => setTool('eraser'));
+        selectBtn.addEventListener('click', () => setTool('select'));
+        undoBtn.addEventListener('click', undo);
+        redoBtn.addEventListener('click', redo);
+        openBtn.addEventListener('click', openImage);
+        saveBtn.addEventListener('click', saveImage);
+        fileInput.addEventListener('change', handleFileSelect);
+        
+        colorPicker.addEventListener('input', (e) => {
+            currentColor = e.target.value;
+        });
+        
+        sizeSelector.addEventListener('change', (e) => {
+            currentSize = parseInt(e.target.value);
+        });
+        
+        canvas.addEventListener('mousedown', startDrawing);
+        canvas.addEventListener('mousemove', draw);
+        canvas.addEventListener('mouseup', stopDrawing);
+        canvas.addEventListener('mouseleave', stopDrawing);
+        
+        window.addEventListener('resize', handleResize);
+        
+        document.addEventListener('keydown', (e) => {
+            if (e.ctrlKey || e.metaKey) {
+                if (e.key === 'z') {
+                    e.preventDefault();
+                    if (e.shiftKey) {
+                        redo();
+                    } else {
+                        undo();
+                    }
+                } else if (e.key === 'y') {
+                    e.preventDefault();
+                    redo();
+                }
+            }
+        });
+        
+        initCanvas();
+    </script>
+</body>
+</html>
